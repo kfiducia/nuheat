@@ -103,6 +103,11 @@ async def async_setup_entry(
         },
         "async_set_temporary_hold",
     )
+    platform.async_register_entity_service(
+        "delete_schedule",
+        {vol.Required(ATTR_SCHEDULE): cv.string},
+        "async_delete_schedule",
+    )
 
 
 class NuheatClimate(NuheatEntity, ClimateEntity):
@@ -156,12 +161,14 @@ class NuheatClimate(NuheatEntity, ClimateEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         sd = self.thermostat.schedule_data
         mode = self.thermostat.control.get("mode") or {}
+        next_c = sd.get("nextEventSetPoint")
         return {
             "schedule_name": sd.get("scheduleName"),
             "hold_until": mode.get("holdUntilEndTime"),
             "next_event_day": sd.get("nextEventDayOfWeek"),
             "next_event_time": sd.get("nextEventStartTime"),
-            "next_event_temperature": sd.get("nextEventSetPoint"),
+            # Attributes aren't unit-converted by HA (unlike the entity's temperatures), so convert here.
+            "next_event_temperature": self._from_c(next_c) if next_c is not None else None,
         }
 
     # ------------------------------------------------------------ commands
@@ -345,4 +352,21 @@ class NuheatClimate(NuheatEntity, ClimateEntity):
                 await client.assign_schedule(new_id, self._tid)
 
         await self._run(_do())
+        await self.coordinator.async_request_refresh()
+
+    async def async_delete_schedule(self, schedule: str) -> None:
+        """Delete a schedule. Refuses built-in templates and any schedule a thermostat is running."""
+        meta = self._schedule_meta(schedule)
+        if (meta.get("defaultScheduleType") or "None") != "None":
+            raise ServiceValidationError(f"{meta.get('name')!r} is a built-in Nuheat template and can't be deleted")
+        in_use = [
+            t.name
+            for t in self.coordinator.data.thermostats.values()
+            if t.schedule_data.get("scheduleId") == meta.get("id")
+        ]
+        if in_use:
+            raise ServiceValidationError(
+                f"{meta.get('name')!r} is the active schedule on {', '.join(in_use)}; switch to another one first"
+            )
+        await self._run(self.coordinator.client.delete_schedule(meta["id"]))
         await self.coordinator.async_request_refresh()

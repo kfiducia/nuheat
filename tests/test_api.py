@@ -179,3 +179,24 @@ async def test_token_endpoint_html_error_page_is_an_api_error(fake):
     fake.token_replies.append((502, "<html>Bad gateway</html>"))
     with pytest.raises(NuheatApiError, match="502"):
         await fake.client().login()
+
+
+async def test_heating_settings_and_delete_schedule(fake):
+    fake.token_replies.append(tok())
+    client = fake.client()
+    current = {"floorLoad": 100, "floorSensorType": "Type10KOhm", "isAdaptiveHeatingEnabled": True}
+    await client.set_heating_settings("t1", current, floor_load=400)
+    await client.delete_schedule("s2")
+    assert [(r[0], r[1]) for r in fake.requests] == [
+        ("PUT", "/thermostats/t1/settings/heating"),
+        ("DELETE", "/schedules/s2"),
+    ]
+    assert fake.requests[0][3]["FloorLoad"] == 400 and fake.requests[0][3]["FloorSensorType"] == 0
+
+
+async def test_heating_settings_with_unknown_sensor_type_sends_nothing(fake):
+    fake.token_replies.append(tok())
+    client = fake.client()
+    with pytest.raises(NuheatApiError):
+        await client.set_heating_settings("t1", {"floorLoad": 100, "floorSensorType": "Mystery"}, floor_load=400)
+    assert fake.requests == []

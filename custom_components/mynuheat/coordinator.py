@@ -49,6 +49,10 @@ class ThermostatData:
     def readouts(self) -> dict[str, Any]:
         return self.detail.get("thermostatReadouts") or {}
 
+    @property
+    def heating_settings(self) -> dict[str, Any]:
+        return self.detail.get("thermostatHeatingSettings") or {}
+
 
 @dataclass
 class NuheatData:

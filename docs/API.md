@@ -56,7 +56,8 @@ Reads lag writes by a few seconds.
 | Save schedule | `PUT /schedules` with the whole week (see below) |
 | Make a schedule active | `PUT /schedules/{scheduleId}/thermostat/{thermostatId}` (no body) |
 | Rename thermostat | `PUT /thermostats/{id}/identity` with `{"ThermostatName": "…", "ChangeTimestamp": …}` |
-| Heating settings | `PUT /thermostats/{id}/settings/heating` with `{FloorLoad, FloorSensorType, FloorSensorOffset, RoomSensorOffset, IsAdaptiveHeatingEnabled, IsOpenWindowDetectionEnabled, ChangeTimestamp}` |
+| Heating settings | `PUT /thermostats/{id}/settings/heating` with the whole group: `{"FloorLoad": 400, "FloorSensorType": 0, "FloorSensorOffset": 0.0, "RoomSensorOffset": 0.0, "IsAdaptiveHeatingEnabled": true, "IsOpenWindowDetectionEnabled": false, "ChangeTimestamp": "0001-01-01T00:00:00"}`. `FloorLoad` is the mat's wattage (W). `FloorSensorType` is written as an integer although it reads back as a name: `Type10KOhm` → `0` is the only value observed. → `data.changeTimestamp` |
+| Delete schedule | `DELETE /schedules/{scheduleId}` (the app sends an empty body) |
 
 Schedule write body (PascalCase, day numbers 0 = Sunday):
 

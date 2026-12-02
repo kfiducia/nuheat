@@ -40,6 +40,9 @@
         }
       }
     },
+    "number": {
+      "floor_load": { "name": "Floor load" }
+    },
     "select": {
       "active_schedule": { "name": "Active schedule" }
     },
@@ -50,6 +53,10 @@
     },
     "binary_sensor": {
       "heating": { "name": "Heating" }
+    },
+    "switch": {
+      "adaptive_heating": { "name": "Adaptive heating" },
+      "open_window_detection": { "name": "Open window detection" }
     }
   },
   "services": {
@@ -83,6 +90,13 @@
       "fields": {
         "temperature": { "name": "Temperature", "description": "Temperature in your Home Assistant unit." },
         "duration": { "name": "Duration", "description": "How long to hold. Leave empty to hold until the next scheduled change." }
+      }
+    },
+    "delete_schedule": {
+      "name": "Delete schedule",
+      "description": "Delete a schedule. Built-in templates and schedules a thermostat is running can't be deleted.",
+      "fields": {
+        "schedule": { "name": "Schedule", "description": "Schedule name or id." }
       }
     }
   }

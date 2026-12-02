@@ -19,7 +19,7 @@ from typing import Any
 import aiohttp
 
 from .const import API_URL, CLIENT_ID, IDENTITY_URL, SCOPES
-from .model import SCHEDULE_TYPE_USER, THERMOSTAT_TYPE_IDS, Schedule
+from .model import SCHEDULE_TYPE_USER, THERMOSTAT_TYPE_IDS, Schedule, heating_settings_payload
 
 _LOGGER = logging.getLogger(__name__)
 _TIMEOUT = aiohttp.ClientTimeout(total=30)
@@ -242,3 +242,14 @@ class NuheatAppClient:
 
     async def set_standby(self, thermostat_id: str, standby: bool) -> None:
         await self._request("PUT", f"/thermostats/{thermostat_id}/standby/{'True' if standby else 'False'}")
+
+    async def set_heating_settings(self, thermostat_id: str, current: dict[str, Any], **changes: Any) -> None:
+        """Change floor load / adaptive heating / open-window detection (see ``heating_settings_payload``)."""
+        try:
+            payload = heating_settings_payload(current, **changes)
+        except ValueError as err:
+            raise NuheatApiError(str(err)) from err
+        await self._request("PUT", f"/thermostats/{thermostat_id}/settings/heating", payload)
+
+    async def delete_schedule(self, schedule_id: str) -> None:
+        await self._request("DELETE", f"/schedules/{schedule_id}")

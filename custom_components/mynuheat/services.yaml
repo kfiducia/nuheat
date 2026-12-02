@@ -61,3 +61,14 @@ set_temporary_hold:
     duration:
       selector:
         duration:
+
+delete_schedule:
+  target:
+    entity:
+      integration: mynuheat
+      domain: climate
+  fields:
+    schedule:
+      required: true
+      selector:
+        text:

@@ -18,6 +18,9 @@ For each thermostat on your Nuheat account:
 | `sensor` Next scheduled temperature | The next schedule change's temperature; attributes `day`, `time`, `schedule_name`. |
 | `binary_sensor` Heating | On while the heating relay is on. |
 | `binary_sensor` Connectivity | Thermostat online/offline (diagnostic). |
+| `number` Floor load | The heating mat's wattage, used by the thermostat's energy reporting (configuration). |
+| `switch` Adaptive heating | Start heating early so the floor is at temperature when a period begins (configuration). |
+| `switch` Open window detection | Pause heating when a sudden temperature drop suggests an open window (configuration). |
 
 Setting a temperature behaves like the app: it holds until the next scheduled change. If the thermostat is already on a permanent hold, the hold stays permanent.
 
@@ -52,6 +55,8 @@ Times are when you want the floor **at** temperature. With adaptive heating on, 
 **`mynuheat.create_schedule`** creates a schedule, optionally copying one (`copy_from`) and making it active (`activate: true`).
 
 **`mynuheat.set_temporary_hold`** holds `temperature` for `duration`, or until the next scheduled change if no duration is given.
+
+**`mynuheat.delete_schedule`** deletes a schedule by name or id. It refuses Nuheat's built-in templates and any schedule a thermostat is currently running.
 
 ## Install
 

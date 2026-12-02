@@ -1,7 +1,15 @@
 """Schedule conversion and state mapping. Fixtures mirror real app traffic (ids and names made up)."""
 
 import pytest
-from mynuheat.model import Period, Schedule, ThermostatState, normalize_time, parse_day, state_from
+from mynuheat.model import (
+    Period,
+    Schedule,
+    ThermostatState,
+    heating_settings_payload,
+    normalize_time,
+    parse_day,
+    state_from,
+)
 
 META = {
     "id": "11111111-2222-3333-4444-555555555555",
@@ -113,3 +121,47 @@ def test_empty_schedule_is_never_written():
     s = Schedule.from_api(META, {"baseTemperature": None, "schedules": []})
     with pytest.raises(ValueError, match="no periods"):
         s.to_api()
+
+
+HEATING = {
+    "floorLoad": 100,
+    "floorSensorType": "Type10KOhm",
+    "floorSensorOffset": 0,
+    "roomSensorOffset": 0,
+    "isAdaptiveHeatingEnabled": True,
+    "isOpenWindowDetectionEnabled": False,
+    "changeTimestamp": "2026-12-02T00:32:01Z",
+}
+
+
+def test_heating_settings_payload_matches_app_write_format():
+    # Captured from the app changing floor load 100 -> 400 W.
+    assert heating_settings_payload(HEATING, floor_load=400) == {
+        "FloorLoad": 400,
+        "FloorSensorType": 0,
+        "FloorSensorOffset": 0.0,
+        "RoomSensorOffset": 0.0,
+        "IsAdaptiveHeatingEnabled": True,
+        "IsOpenWindowDetectionEnabled": False,
+        "ChangeTimestamp": "0001-01-01T00:00:00",
+    }
+
+
+def test_heating_settings_payload_changes_only_what_was_asked():
+    body = heating_settings_payload(HEATING, open_window_detection=True)
+    assert body["FloorLoad"] == 100 and body["IsAdaptiveHeatingEnabled"] is True
+    assert body["IsOpenWindowDetectionEnabled"] is True
+
+
+@pytest.mark.parametrize(
+    "current, changes",
+    [
+        ({**HEATING, "floorSensorType": "Type12KOhm"}, {"floor_load": 400}),  # unseen enum: don't guess
+        (HEATING, {"floor_load": -1}),
+        (HEATING, {"floor_load": 99999}),
+        ({**HEATING, "floorLoad": None}, {}),
+    ],
+)
+def test_heating_settings_payload_refuses(current, changes):
+    with pytest.raises(ValueError):
+        heating_settings_payload(current, **changes)

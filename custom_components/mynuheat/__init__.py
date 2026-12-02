@@ -10,7 +10,14 @@ from .api import NuheatAppClient
 from .const import CONF_REFRESH_TOKEN
 from .coordinator import NuheatConfigEntry, NuheatCoordinator
 
-PLATFORMS = [Platform.BINARY_SENSOR, Platform.CLIMATE, Platform.SELECT, Platform.SENSOR]
+PLATFORMS = [
+    Platform.BINARY_SENSOR,
+    Platform.CLIMATE,
+    Platform.NUMBER,
+    Platform.SELECT,
+    Platform.SENSOR,
+    Platform.SWITCH,
+]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: NuheatConfigEntry) -> bool:

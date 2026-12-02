@@ -35,6 +35,7 @@ SENSORS = (
         device_class=SensorDeviceClass.TEMPERATURE,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        suggested_display_precision=1,
         value=lambda t: t.readouts.get("floorTemperature"),
     ),
     NuheatSensorDescription(
@@ -43,6 +44,7 @@ SENSORS = (
         device_class=SensorDeviceClass.TEMPERATURE,
         state_class=SensorStateClass.MEASUREMENT,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        suggested_display_precision=1,
         entity_registry_enabled_default=False,
         value=lambda t: t.readouts.get("roomTemperature"),
     ),
@@ -51,6 +53,7 @@ SENSORS = (
         translation_key="next_scheduled_temperature",
         device_class=SensorDeviceClass.TEMPERATURE,
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        suggested_display_precision=1,
         value=lambda t: t.schedule_data.get("nextEventSetPoint"),
         attrs=lambda t: {
             "day": t.schedule_data.get("nextEventDayOfWeek"),

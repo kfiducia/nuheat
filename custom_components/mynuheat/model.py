@@ -35,6 +35,9 @@ DAY_INDEX = {d.lower(): i for i, d in enumerate(DAYS)}
 THERMOSTAT_TYPE_IDS = {"Signature": 2}
 DEFAULT_SCHEDULE_TYPE_IDS = {"None": 0}
 SCHEDULE_TYPE_USER = 3
+# floorSensorType as read -> the integer the app writes back in the heating settings.
+FLOOR_SENSOR_TYPE_IDS = {"Type10KOhm": 0}
+FLOOR_LOAD_MAX_W = 5000
 
 _TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$")
 
@@ -199,6 +202,39 @@ def _whole_seconds(timestamp: str | None) -> str | None:
     if not timestamp:
         return None
     return timestamp.split(".")[0].rstrip("Z") + "Z"
+
+
+def heating_settings_payload(
+    current: dict[str, Any],
+    *,
+    floor_load: int | None = None,
+    adaptive_heating: bool | None = None,
+    open_window_detection: bool | None = None,
+) -> dict[str, Any]:
+    """Body for ``PUT /thermostats/{id}/settings/heating``.
+
+    The app always sends the whole group, so start from the thermostat's current
+    ``thermostatHeatingSettings`` and change only what was asked.
+    """
+    sensor_type = current.get("floorSensorType")
+    if sensor_type not in FLOOR_SENSOR_TYPE_IDS:
+        raise ValueError(f"floor sensor type {sensor_type!r} hasn't been seen before; refusing to write settings")
+    load = current.get("floorLoad") if floor_load is None else floor_load
+    if load is None or not 0 <= int(load) <= FLOOR_LOAD_MAX_W:
+        raise ValueError(f"floor load {load!r} W is outside 0-{FLOOR_LOAD_MAX_W} W")
+
+    def flag(new: bool | None, key: str) -> bool:
+        return bool(current.get(key)) if new is None else bool(new)
+
+    return {
+        "FloorLoad": int(load),
+        "FloorSensorType": FLOOR_SENSOR_TYPE_IDS[sensor_type],
+        "FloorSensorOffset": float(current.get("floorSensorOffset") or 0),
+        "RoomSensorOffset": float(current.get("roomSensorOffset") or 0),
+        "IsAdaptiveHeatingEnabled": flag(adaptive_heating, "isAdaptiveHeatingEnabled"),
+        "IsOpenWindowDetectionEnabled": flag(open_window_detection, "isOpenWindowDetectionEnabled"),
+        "ChangeTimestamp": "0001-01-01T00:00:00",
+    }
 
 
 def parse_day(day: str | int) -> int:
