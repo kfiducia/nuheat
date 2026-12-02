@@ -134,6 +134,12 @@ class Schedule:
             target = THERMOSTAT_TYPE_IDS[self.target_thermostat_type]
         except KeyError as err:
             raise ValueError(f"unsupported thermostat type {self.target_thermostat_type!r}") from err
+        if self.default_schedule_type != "None":
+            raise ValueError(
+                f"{self.name!r} is a built-in template ({self.default_schedule_type}); refusing to write it"
+            )
+        if not any(self.days.values()):
+            raise ValueError(f"{self.name!r} has no periods; refusing to write an empty schedule")
         groups = []
         for idx in (1, 2, 3, 4, 5, 6, 0):  # the app's order: Monday first
             periods = self.days.get(idx)
@@ -161,7 +167,7 @@ class Schedule:
             "Id": self.id,
             "Name": self.name,
             "CreationDate": _whole_seconds(self.creation_date),
-            "DefaultScheduleType": DEFAULT_SCHEDULE_TYPE_IDS.get(self.default_schedule_type, 0),
+            "DefaultScheduleType": DEFAULT_SCHEDULE_TYPE_IDS[self.default_schedule_type],
             "TargetThermostatType": target,
         }
 

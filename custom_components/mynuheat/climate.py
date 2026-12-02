@@ -33,6 +33,8 @@ from .const import (
     PRESET_PERMANENT_HOLD,
     PRESET_RUN_SCHEDULE,
     PRESET_TEMPORARY_HOLD,
+    SAFE_MAX_C,
+    SAFE_MIN_C,
 )
 from .coordinator import NuheatConfigEntry
 from .entity import NuheatEntity
@@ -130,11 +132,11 @@ class NuheatClimate(NuheatEntity, ClimateEntity):
 
     @property
     def min_temp(self) -> float:
-        return float(self.thermostat.control.get("minimumPossibleSetPoint") or 5)
+        return max(float(self.thermostat.control.get("minimumPossibleSetPoint") or SAFE_MIN_C), SAFE_MIN_C)
 
     @property
     def max_temp(self) -> float:
-        return float(self.thermostat.control.get("maximumPossibleSetPoint") or 40)
+        return min(float(self.thermostat.control.get("maximumPossibleSetPoint") or SAFE_MAX_C), SAFE_MAX_C)
 
     @property
     def hvac_mode(self) -> HVACMode | None:
@@ -166,9 +168,20 @@ class NuheatClimate(NuheatEntity, ClimateEntity):
     async def _run(self, coro) -> None:
         try:
             await coro
-        except NuheatError as err:
+        except (NuheatError, ValueError) as err:
             raise HomeAssistantError(f"Nuheat: {err}") from err
         self.coordinator.async_refresh_after_write()
+
+    def _checked_c(self, value: float) -> float:
+        """Convert a temperature in HA's unit to °C and refuse anything outside the thermostat's safe range."""
+        temp_c = self._to_c(value)
+        if not self.min_temp <= temp_c <= self.max_temp:
+            lo, hi = self._from_c(self.min_temp), self._from_c(self.max_temp)
+            raise ServiceValidationError(
+                f"temperature {value} {self._unit()} is outside {lo}-{hi} {self._unit()}"
+                " (temperatures are in your Home Assistant unit)"
+            )
+        return temp_c
 
     async def _leave_standby(self) -> None:
         if self.thermostat.state is ThermostatState.STANDBY:
@@ -181,6 +194,8 @@ class NuheatClimate(NuheatEntity, ClimateEntity):
         if (mode := kwargs.get("hvac_mode")) == HVACMode.OFF:
             await self.async_set_hvac_mode(mode)
             return
+
+        # hvac_mode AUTO with a temperature is contradictory; it's treated as a plain set.
 
         async def _do() -> None:
             await self._leave_standby()
@@ -230,7 +245,7 @@ class NuheatClimate(NuheatEntity, ClimateEntity):
 
     async def async_set_temporary_hold(self, temperature: float, duration: timedelta | None = None) -> None:
         """Hold a temperature (in HA's unit) for a duration, or until the next scheduled event."""
-        temp_c = self._to_c(temperature)
+        temp_c = self._checked_c(temperature)
         until = dt_util.utcnow() + duration if duration else None
 
         async def _do() -> None:
@@ -287,13 +302,20 @@ class NuheatClimate(NuheatEntity, ClimateEntity):
         new_days: dict[int, list[Period]] = {}
         try:
             for key, periods in days.items():
+                if not periods:
+                    raise ValueError(f"{key}: give at least one period")
                 idxs = _DAY_GROUPS.get(key.strip().lower()) or [parse_day(key)]
                 for idx in idxs:
                     new_days[idx] = [
-                        Period(start=p["start"], end=p["end"], temperature=self._to_c(p["temperature"]))
+                        Period(start=p["start"], end=p["end"], temperature=self._checked_c(p["temperature"]))
                         for p in periods
                     ]
             meta = self._schedule_meta(schedule)
+            if (meta.get("defaultScheduleType") or "None") != "None":
+                raise ValueError(
+                    f"{meta.get('name')!r} is a built-in Nuheat template and can't be edited; copy it with "
+                    "create_schedule (copy_from, activate) and edit the copy"
+                )
             sched = await self.coordinator.client.get_schedule(meta)
             sched.replace_days(new_days)
         except ValueError as err:
@@ -304,18 +326,22 @@ class NuheatClimate(NuheatEntity, ClimateEntity):
 
     async def async_create_schedule(self, name: str, copy_from: str | None = None, activate: bool = False) -> None:
         client = self.coordinator.client
+        if activate and not copy_from:
+            raise ServiceValidationError("a new schedule is empty; give copy_from to activate it straight away")
+        # Resolve the source before creating anything, so a bad name leaves no stray schedule.
+        src_meta = self._schedule_meta(copy_from) if copy_from else None
 
         async def _do() -> None:
+            src = await client.get_schedule(src_meta) if src_meta else None
             new_id = await client.create_schedule(name, self.thermostat.thermostat_type)
-            if copy_from:
-                src = await client.get_schedule(self._schedule_meta(copy_from))
+            if src:
                 metas = await client.list_schedules()
                 meta = next((m for m in metas if m.get("id") == new_id), {"id": new_id, "name": name})
                 copy = Schedule.from_api(meta, {})
                 copy.base_temperature = src.base_temperature
                 copy.days = {i: list(p) for i, p in src.days.items()}
                 await client.save_schedule(copy)
-            if activate:
+            if activate and src:
                 await client.assign_schedule(new_id, self._tid)
 
         await self._run(_do())

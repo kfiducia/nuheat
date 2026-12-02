@@ -101,3 +101,15 @@ def test_parse_day_rejects(bad):
 )
 def test_state_from(status, mode, expected):
     assert state_from(status, mode) is expected
+
+
+def test_template_schedule_is_never_written():
+    s = Schedule.from_api({**META, "defaultScheduleType": "Signature"}, DETAIL)
+    with pytest.raises(ValueError, match="template"):
+        s.to_api()
+
+
+def test_empty_schedule_is_never_written():
+    s = Schedule.from_api(META, {"baseTemperature": None, "schedules": []})
+    with pytest.raises(ValueError, match="no periods"):
+        s.to_api()

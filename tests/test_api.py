@@ -27,6 +27,8 @@ class FakeNuheat:
     async def token(self, request: web.Request) -> web.Response:
         self.token_forms.append(dict(await request.post()))
         status, body = self.token_replies.pop(0)
+        if isinstance(body, str):
+            return web.Response(status=status, text=body, content_type="text/html")
         return web.json_response(body, status=status)
 
     async def api(self, request: web.Request) -> web.Response:
@@ -165,3 +167,15 @@ async def test_standby_assign_and_create(fake):
         "UsePreset": False,
         "BaseTemperature": None,
     }
+
+
+async def test_token_error_other_than_bad_grant_is_not_a_reauth(fake):
+    fake.token_replies.append((400, {"error": "invalid_scope"}))
+    with pytest.raises(NuheatApiError):
+        await fake.client().login()
+
+
+async def test_token_endpoint_html_error_page_is_an_api_error(fake):
+    fake.token_replies.append((502, "<html>Bad gateway</html>"))
+    with pytest.raises(NuheatApiError, match="502"):
+        await fake.client().login()

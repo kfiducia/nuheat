@@ -93,6 +93,12 @@ class NuheatCoordinator(DataUpdateCoordinator[NuheatData]):
             raise UpdateFailed(str(err)) from err
         return NuheatData(thermostats=thermostats, schedules=schedules)
 
+    async def async_shutdown(self) -> None:
+        if self._cancel_delayed:
+            self._cancel_delayed()
+            self._cancel_delayed = None
+        await super().async_shutdown()
+
     @callback
     def async_refresh_after_write(self) -> None:
         """Reads lag writes by a few seconds: refresh shortly after a command."""

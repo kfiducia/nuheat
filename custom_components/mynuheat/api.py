@@ -77,13 +77,21 @@ class NuheatAppClient:
         data = {**form, "client_id": CLIENT_ID, "scope": SCOPES}
         try:
             async with self._session.post(f"{self._identity_url}/connect/token", data=data, timeout=_TIMEOUT) as resp:
-                body = await resp.json(content_type=None)
-                if resp.status in (400, 401):
-                    raise NuheatAuthError(str((body or {}).get("error", resp.status)))
-                if resp.status != 200 or not isinstance(body, dict) or "access_token" not in body:
-                    raise NuheatApiError(f"token endpoint returned {resp.status}")
+                text = await resp.text()
+                status = resp.status
         except (aiohttp.ClientError, TimeoutError) as err:
             raise NuheatApiError(f"token request failed: {err}") from err
+        try:
+            body = json.loads(text) if text else {}
+        except ValueError:
+            body = {}
+        error = body.get("error") if isinstance(body, dict) else None
+        # Only a rejected grant/client means "sign in again"; other 4xx (e.g. invalid_scope) is our bug,
+        # and must not send the user into a reauth loop.
+        if status in (400, 401) and error in ("invalid_grant", "invalid_client", "unauthorized_client"):
+            raise NuheatAuthError(error)
+        if status != 200 or not isinstance(body, dict) or "access_token" not in body:
+            raise NuheatApiError(f"token endpoint returned {status} {error or ''}".strip())
         self._access_token = body["access_token"]
         self._expires_at = time.monotonic() + float(body.get("expires_in", 3600)) - 60
         new_refresh = body.get("refresh_token")
@@ -166,7 +174,10 @@ class NuheatAppClient:
 
     async def get_schedule(self, meta: dict[str, Any]) -> Schedule:
         detail = await self._data("GET", f"/schedules/{meta['id']}") or {}
-        return Schedule.from_api(meta, detail)
+        try:
+            return Schedule.from_api(meta, detail)
+        except (KeyError, TypeError, ValueError) as err:
+            raise NuheatApiError(f"unexpected schedule data: {err}") from err
 
     # ---------------------------------------------------------------- writes
     async def save_schedule(self, schedule: Schedule) -> None:

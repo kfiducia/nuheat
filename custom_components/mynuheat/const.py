@@ -15,6 +15,12 @@ SCOPES: Final = "openid offline_access role ugw.users ugw.profile ugw.buildings 
 
 CONF_REFRESH_TOKEN: Final = "refresh_token"
 
+# Sanity bounds for any setpoint we send (°C). The thermostat reports 5-70 °C as its
+# possible range, but a heated floor above ~40 °C (104 °F) is never intended; this
+# catches unit mix-ups (e.g. °F values sent from a metric Home Assistant).
+SAFE_MIN_C: Final = 5.0
+SAFE_MAX_C: Final = 40.0
+
 UPDATE_INTERVAL: Final = timedelta(seconds=60)
 # Reads lag writes by a few seconds; re-read this long after a command.
 REFRESH_AFTER_WRITE: Final = 4.0
