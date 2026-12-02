@@ -37,6 +37,7 @@ DEFAULT_SCHEDULE_TYPE_IDS = {"None": 0}
 SCHEDULE_TYPE_USER = 3
 # floorSensorType as read -> the integer the app writes back in the heating settings.
 FLOOR_SENSOR_TYPE_IDS = {"Type10KOhm": 0}
+# Typo guard, not a hardware limit: residential mats are a few hundred to a few thousand W.
 FLOOR_LOAD_MAX_W = 5000
 
 _TIME_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$")
@@ -220,6 +221,10 @@ def heating_settings_payload(
     if sensor_type not in FLOOR_SENSOR_TYPE_IDS:
         raise ValueError(f"floor sensor type {sensor_type!r} hasn't been seen before; refusing to write settings")
     load = current.get("floorLoad") if floor_load is None else floor_load
+    for key in ("floorSensorOffset", "roomSensorOffset"):
+        # Written back on every change: a guessed 0 would wipe a sensor calibration.
+        if current.get(key) is None:
+            raise ValueError(f"{key} missing from the thermostat's settings; refusing to write")
     if load is None or not 0 <= int(load) <= FLOOR_LOAD_MAX_W:
         raise ValueError(f"floor load {load!r} W is outside 0-{FLOOR_LOAD_MAX_W} W")
 
@@ -229,8 +234,8 @@ def heating_settings_payload(
     return {
         "FloorLoad": int(load),
         "FloorSensorType": FLOOR_SENSOR_TYPE_IDS[sensor_type],
-        "FloorSensorOffset": float(current.get("floorSensorOffset") or 0),
-        "RoomSensorOffset": float(current.get("roomSensorOffset") or 0),
+        "FloorSensorOffset": float(current["floorSensorOffset"]),
+        "RoomSensorOffset": float(current["roomSensorOffset"]),
         "IsAdaptiveHeatingEnabled": flag(adaptive_heating, "isAdaptiveHeatingEnabled"),
         "IsOpenWindowDetectionEnabled": flag(open_window_detection, "isOpenWindowDetectionEnabled"),
         "ChangeTimestamp": "0001-01-01T00:00:00",

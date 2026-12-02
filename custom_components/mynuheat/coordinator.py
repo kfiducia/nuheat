@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass, field
 from typing import Any
@@ -19,6 +20,13 @@ from .model import ThermostatState, state_from
 _LOGGER = logging.getLogger(__name__)
 
 type NuheatConfigEntry = ConfigEntry[NuheatCoordinator]
+
+# heating_settings_payload keyword -> key in thermostatHeatingSettings
+_HEATING_KEYS = {
+    "floor_load": "floorLoad",
+    "adaptive_heating": "isAdaptiveHeatingEnabled",
+    "open_window_detection": "isOpenWindowDetectionEnabled",
+}
 
 
 @dataclass
@@ -69,6 +77,7 @@ class NuheatCoordinator(DataUpdateCoordinator[NuheatData]):
         super().__init__(hass, _LOGGER, name=DOMAIN, update_interval=UPDATE_INTERVAL, config_entry=entry)
         self.client = client
         self._cancel_delayed: Any = None
+        self._settings_lock = asyncio.Lock()
 
     async def _async_update_data(self) -> NuheatData:
         try:
@@ -102,6 +111,25 @@ class NuheatCoordinator(DataUpdateCoordinator[NuheatData]):
             self._cancel_delayed()
             self._cancel_delayed = None
         await super().async_shutdown()
+
+    async def async_set_heating(self, thermostat_id: str, **changes: Any) -> None:
+        """Write heating settings, then update the cached copy straight away.
+
+        The endpoint takes the whole settings group, built from the cache. Without the
+        lock and the cache update, a second change within the read lag would re-send
+        the first one's old value and undo it.
+        """
+        async with self._settings_lock:
+            thermostat = self.data.thermostats[thermostat_id]
+            current = thermostat.heating_settings
+            await self.client.set_heating_settings(thermostat_id, current, **changes)
+            merged = dict(current)
+            for change, key in _HEATING_KEYS.items():
+                if changes.get(change) is not None:
+                    merged[key] = changes[change]
+            thermostat.detail["thermostatHeatingSettings"] = merged
+            self.async_set_updated_data(self.data)
+        self.async_refresh_after_write()
 
     @callback
     def async_refresh_after_write(self) -> None:

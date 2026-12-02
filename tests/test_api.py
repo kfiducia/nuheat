@@ -184,7 +184,13 @@ async def test_token_endpoint_html_error_page_is_an_api_error(fake):
 async def test_heating_settings_and_delete_schedule(fake):
     fake.token_replies.append(tok())
     client = fake.client()
-    current = {"floorLoad": 100, "floorSensorType": "Type10KOhm", "isAdaptiveHeatingEnabled": True}
+    current = {
+        "floorLoad": 100,
+        "floorSensorType": "Type10KOhm",
+        "floorSensorOffset": 0,
+        "roomSensorOffset": 0,
+        "isAdaptiveHeatingEnabled": True,
+    }
     await client.set_heating_settings("t1", current, floor_load=400)
     await client.delete_schedule("s2")
     assert [(r[0], r[1]) for r in fake.requests] == [

@@ -160,6 +160,7 @@ def test_heating_settings_payload_changes_only_what_was_asked():
         (HEATING, {"floor_load": -1}),
         (HEATING, {"floor_load": 99999}),
         ({**HEATING, "floorLoad": None}, {}),
+        ({**HEATING, "floorSensorOffset": None}, {"adaptive_heating": False}),  # don't wipe a calibration
     ],
 )
 def test_heating_settings_payload_refuses(current, changes):

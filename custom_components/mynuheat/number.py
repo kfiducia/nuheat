@@ -42,9 +42,6 @@ class NuheatFloorLoad(NuheatEntity, NumberEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         try:
-            await self.coordinator.client.set_heating_settings(
-                self._tid, self.thermostat.heating_settings, floor_load=int(value)
-            )
+            await self.coordinator.async_set_heating(self._tid, floor_load=int(value))
         except NuheatError as err:
             raise HomeAssistantError(f"Nuheat: {err}") from err
-        self.coordinator.async_refresh_after_write()

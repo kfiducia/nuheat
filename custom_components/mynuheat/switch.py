@@ -65,12 +65,9 @@ class NuheatSettingSwitch(NuheatEntity, SwitchEntity):
 
     async def _set(self, on: bool) -> None:
         try:
-            await self.coordinator.client.set_heating_settings(
-                self._tid, self.thermostat.heating_settings, **{self.entity_description.change: on}
-            )
+            await self.coordinator.async_set_heating(self._tid, **{self.entity_description.change: on})
         except NuheatError as err:
             raise HomeAssistantError(f"Nuheat: {err}") from err
-        self.coordinator.async_refresh_after_write()
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self._set(True)

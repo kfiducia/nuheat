@@ -359,11 +359,16 @@ class NuheatClimate(NuheatEntity, ClimateEntity):
         meta = self._schedule_meta(schedule)
         if (meta.get("defaultScheduleType") or "None") != "None":
             raise ServiceValidationError(f"{meta.get('name')!r} is a built-in Nuheat template and can't be deleted")
-        in_use = [
-            t.name
-            for t in self.coordinator.data.thermostats.values()
-            if t.schedule_data.get("scheduleId") == meta.get("id")
-        ]
+        # Check live, not the up-to-60 s old cache: a schedule activated moments ago must not be deleted.
+        client = self.coordinator.client
+        in_use = []
+        try:
+            for t in self.coordinator.data.thermostats.values():
+                control = await client.get_control(t.id)
+                if (control.get("scheduleData") or {}).get("scheduleId") == meta.get("id"):
+                    in_use.append(t.name)
+        except NuheatError as err:
+            raise HomeAssistantError(f"Nuheat: {err}") from err
         if in_use:
             raise ServiceValidationError(
                 f"{meta.get('name')!r} is the active schedule on {', '.join(in_use)}; switch to another one first"
