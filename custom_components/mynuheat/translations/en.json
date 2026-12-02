@@ -65,7 +65,7 @@
       "description": "Replace the periods of the given days in a schedule. Days you leave out are unchanged.",
       "fields": {
         "schedule": { "name": "Schedule", "description": "Schedule name or id. Defaults to the thermostat's active schedule." },
-        "days": { "name": "Days", "description": "Map of day (monday…sunday, or weekdays / weekend / everyday) to a list of periods {start, end, temperature}. Temperatures in your Home Assistant unit." }
+        "days": { "name": "Days", "description": "Map of day (monday…sunday, or weekdays / weekend / everyday) to a list of periods, each with start, end and temperature. Temperatures are in your Home Assistant unit." }
       }
     },
     "create_schedule": {
