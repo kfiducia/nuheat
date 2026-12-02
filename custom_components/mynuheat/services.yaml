@@ -1,0 +1,74 @@
+get_schedule:
+  target:
+    entity:
+      integration: mynuheat
+      domain: climate
+  fields:
+    schedule:
+      selector:
+        text:
+
+set_schedule:
+  target:
+    entity:
+      integration: mynuheat
+      domain: climate
+  fields:
+    schedule:
+      selector:
+        text:
+    days:
+      required: true
+      example: |
+        weekdays:
+          - {start: "06:00", end: "10:00", temperature: 74}
+          - {start: "10:00", end: "18:00", temperature: 62}
+          - {start: "18:00", end: "23:00", temperature: 82}
+          - {start: "23:00", end: "06:00", temperature: 62}
+      selector:
+        object:
+
+create_schedule:
+  target:
+    entity:
+      integration: mynuheat
+      domain: climate
+  fields:
+    name:
+      required: true
+      selector:
+        text:
+    copy_from:
+      selector:
+        text:
+    activate:
+      default: false
+      selector:
+        boolean:
+
+set_temporary_hold:
+  target:
+    entity:
+      integration: mynuheat
+      domain: climate
+  fields:
+    temperature:
+      required: true
+      selector:
+        number:
+          step: 0.5
+          mode: box
+    duration:
+      selector:
+        duration:
+
+delete_schedule:
+  target:
+    entity:
+      integration: mynuheat
+      domain: climate
+  fields:
+    schedule:
+      required: true
+      selector:
+        text:
