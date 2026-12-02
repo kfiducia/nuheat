@@ -1,0 +1,89 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sign in to Nuheat",
+        "description": "Use the email and password you use in the Nuheat mobile app.",
+        "data": {
+          "username": "Email",
+          "password": "Password"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in to Nuheat again",
+        "description": "The Nuheat sign-in for {username} stopped working. Enter the password again.",
+        "data": {
+          "password": "Password"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Wrong email or password.",
+      "cannot_connect": "Could not reach Nuheat. Try again later."
+    },
+    "abort": {
+      "already_configured": "This Nuheat account is already set up.",
+      "reauth_successful": "Signed in again."
+    }
+  },
+  "entity": {
+    "climate": {
+      "thermostat": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "run_schedule": "Run schedule",
+              "temporary_hold": "Temporary hold",
+              "permanent_hold": "Permanent hold"
+            }
+          }
+        }
+      }
+    },
+    "select": {
+      "active_schedule": { "name": "Active schedule" }
+    },
+    "sensor": {
+      "floor_temperature": { "name": "Floor temperature" },
+      "room_temperature": { "name": "Room temperature" },
+      "next_scheduled_temperature": { "name": "Next scheduled temperature" }
+    },
+    "binary_sensor": {
+      "heating": { "name": "Heating" }
+    }
+  },
+  "services": {
+    "get_schedule": {
+      "name": "Get schedule",
+      "description": "Return a weekly schedule (the active one unless named), with temperatures in your Home Assistant unit.",
+      "fields": {
+        "schedule": { "name": "Schedule", "description": "Schedule name or id. Defaults to the thermostat's active schedule." }
+      }
+    },
+    "set_schedule": {
+      "name": "Set schedule",
+      "description": "Replace the periods of the given days in a schedule. Days you leave out are unchanged.",
+      "fields": {
+        "schedule": { "name": "Schedule", "description": "Schedule name or id. Defaults to the thermostat's active schedule." },
+        "days": { "name": "Days", "description": "Map of day (monday…sunday, or weekdays / weekend / everyday) to a list of periods {start, end, temperature}. Temperatures in your Home Assistant unit." }
+      }
+    },
+    "create_schedule": {
+      "name": "Create schedule",
+      "description": "Create a new schedule, optionally copying another and making it active.",
+      "fields": {
+        "name": { "name": "Name", "description": "Name of the new schedule." },
+        "copy_from": { "name": "Copy from", "description": "Name or id of a schedule to copy." },
+        "activate": { "name": "Activate", "description": "Make it the thermostat's active schedule." }
+      }
+    },
+    "set_temporary_hold": {
+      "name": "Set temporary hold",
+      "description": "Hold a temperature for a duration, or until the next scheduled change if no duration is given.",
+      "fields": {
+        "temperature": { "name": "Temperature", "description": "Temperature in your Home Assistant unit." },
+        "duration": { "name": "Duration", "description": "How long to hold. Leave empty to hold until the next scheduled change." }
+      }
+    }
+  }
+}

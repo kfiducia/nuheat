@@ -1,0 +1,322 @@
+"""Thermostat entity plus schedule services."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+
+import voluptuous as vol
+from homeassistant.components.climate import (
+    ClimateEntity,
+    ClimateEntityFeature,
+    HVACAction,
+    HVACMode,
+)
+from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.core import HomeAssistant, ServiceResponse, SupportsResponse
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_platform
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_conversion import TemperatureConverter
+
+from .api import NuheatError
+from .const import (
+    ATTR_ACTIVATE,
+    ATTR_COPY_FROM,
+    ATTR_DAYS,
+    ATTR_DURATION,
+    ATTR_NAME,
+    ATTR_SCHEDULE,
+    PRESET_MODES,
+    PRESET_PERMANENT_HOLD,
+    PRESET_RUN_SCHEDULE,
+    PRESET_TEMPORARY_HOLD,
+)
+from .coordinator import NuheatConfigEntry
+from .entity import NuheatEntity
+from .model import Period, Schedule, ThermostatState, parse_day
+
+PARALLEL_UPDATES = 1
+
+_STATE_TO_HVAC = {
+    ThermostatState.SCHEDULE: HVACMode.AUTO,
+    ThermostatState.TEMPORARY_HOLD: HVACMode.HEAT,
+    ThermostatState.PERMANENT_HOLD: HVACMode.HEAT,
+    ThermostatState.STANDBY: HVACMode.OFF,
+}
+_STATE_TO_PRESET = {
+    ThermostatState.SCHEDULE: PRESET_RUN_SCHEDULE,
+    ThermostatState.TEMPORARY_HOLD: PRESET_TEMPORARY_HOLD,
+    ThermostatState.PERMANENT_HOLD: PRESET_PERMANENT_HOLD,
+}
+# Shorthand keys accepted by set_schedule's `days`
+_DAY_GROUPS = {
+    "weekdays": [1, 2, 3, 4, 5],
+    "weekend": [6, 0],
+    "everyday": list(range(7)),
+}
+
+PERIOD_SCHEMA = vol.Schema(
+    {vol.Required("start"): cv.string, vol.Required("end"): cv.string, vol.Required("temperature"): vol.Coerce(float)}
+)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant, entry: NuheatConfigEntry, async_add_entities: AddConfigEntryEntitiesCallback
+) -> None:
+    coordinator = entry.runtime_data
+    async_add_entities(NuheatClimate(coordinator, tid) for tid in coordinator.data.thermostats)
+
+    platform = entity_platform.async_get_current_platform()
+    platform.async_register_entity_service(
+        "get_schedule",
+        {vol.Optional(ATTR_SCHEDULE): cv.string},
+        "async_get_schedule",
+        supports_response=SupportsResponse.ONLY,
+    )
+    platform.async_register_entity_service(
+        "set_schedule",
+        {
+            vol.Optional(ATTR_SCHEDULE): cv.string,
+            vol.Required(ATTR_DAYS): {cv.string: vol.All(cv.ensure_list, [PERIOD_SCHEMA])},
+        },
+        "async_set_schedule",
+    )
+    platform.async_register_entity_service(
+        "create_schedule",
+        {
+            vol.Required(ATTR_NAME): cv.string,
+            vol.Optional(ATTR_COPY_FROM): cv.string,
+            vol.Optional(ATTR_ACTIVATE, default=False): cv.boolean,
+        },
+        "async_create_schedule",
+    )
+    platform.async_register_entity_service(
+        "set_temporary_hold",
+        {
+            vol.Required(ATTR_TEMPERATURE): vol.Coerce(float),
+            vol.Optional(ATTR_DURATION): cv.positive_time_period,
+        },
+        "async_set_temporary_hold",
+    )
+
+
+class NuheatClimate(NuheatEntity, ClimateEntity):
+    _attr_name = None
+    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_hvac_modes = [HVACMode.AUTO, HVACMode.HEAT, HVACMode.OFF]
+    _attr_preset_modes = PRESET_MODES
+    _attr_translation_key = "thermostat"
+    _attr_supported_features = (
+        ClimateEntityFeature.TARGET_TEMPERATURE
+        | ClimateEntityFeature.PRESET_MODE
+        | ClimateEntityFeature.TURN_OFF
+        | ClimateEntityFeature.TURN_ON
+    )
+
+    def __init__(self, coordinator, thermostat_id: str) -> None:
+        super().__init__(coordinator, thermostat_id, None)
+
+    # ------------------------------------------------------------ state
+    @property
+    def current_temperature(self) -> float | None:
+        return self.thermostat.control.get("currentTemperature")
+
+    @property
+    def target_temperature(self) -> float | None:
+        return self.thermostat.control.get("setpoint")
+
+    @property
+    def min_temp(self) -> float:
+        return float(self.thermostat.control.get("minimumPossibleSetPoint") or 5)
+
+    @property
+    def max_temp(self) -> float:
+        return float(self.thermostat.control.get("maximumPossibleSetPoint") or 40)
+
+    @property
+    def hvac_mode(self) -> HVACMode | None:
+        return _STATE_TO_HVAC.get(self.thermostat.state)
+
+    @property
+    def hvac_action(self) -> HVACAction | None:
+        if self.thermostat.state is ThermostatState.STANDBY:
+            return HVACAction.OFF
+        return HVACAction.HEATING if self.thermostat.control.get("isHeatRelayActive") else HVACAction.IDLE
+
+    @property
+    def preset_mode(self) -> str | None:
+        return _STATE_TO_PRESET.get(self.thermostat.state)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        sd = self.thermostat.schedule_data
+        mode = self.thermostat.control.get("mode") or {}
+        return {
+            "schedule_name": sd.get("scheduleName"),
+            "hold_until": mode.get("holdUntilEndTime"),
+            "next_event_day": sd.get("nextEventDayOfWeek"),
+            "next_event_time": sd.get("nextEventStartTime"),
+            "next_event_temperature": sd.get("nextEventSetPoint"),
+        }
+
+    # ------------------------------------------------------------ commands
+    async def _run(self, coro) -> None:
+        try:
+            await coro
+        except NuheatError as err:
+            raise HomeAssistantError(f"Nuheat: {err}") from err
+        self.coordinator.async_refresh_after_write()
+
+    async def _leave_standby(self) -> None:
+        if self.thermostat.state is ThermostatState.STANDBY:
+            await self.coordinator.client.set_standby(self._tid, False)
+
+    async def async_set_temperature(self, **kwargs: Any) -> None:
+        temp = kwargs.get(ATTR_TEMPERATURE)
+        if temp is None:
+            return
+        if (mode := kwargs.get("hvac_mode")) == HVACMode.OFF:
+            await self.async_set_hvac_mode(mode)
+            return
+
+        async def _do() -> None:
+            await self._leave_standby()
+            # Like the app: keep a permanent hold permanent, otherwise hold until the next event.
+            permanent = self.thermostat.state is ThermostatState.PERMANENT_HOLD or mode == HVACMode.HEAT
+            await self.coordinator.client.set_hold(self._tid, temp, permanent=permanent)
+
+        await self._run(_do())
+
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+        client = self.coordinator.client
+        if hvac_mode == HVACMode.OFF:
+            await self._run(client.set_standby(self._tid, True))
+            return
+
+        async def _do() -> None:
+            await self._leave_standby()
+            if hvac_mode == HVACMode.AUTO:
+                await client.resume_schedule(self._tid)
+            else:
+                await client.set_hold(self._tid, self.target_temperature or self.min_temp, permanent=True)
+
+        await self._run(_do())
+
+    async def async_turn_on(self) -> None:
+        await self.async_set_hvac_mode(HVACMode.AUTO)
+
+    async def async_turn_off(self) -> None:
+        await self.async_set_hvac_mode(HVACMode.OFF)
+
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
+        client = self.coordinator.client
+        temp = self.target_temperature or self.min_temp
+
+        async def _do() -> None:
+            await self._leave_standby()
+            if preset_mode == PRESET_RUN_SCHEDULE:
+                await client.resume_schedule(self._tid)
+            elif preset_mode == PRESET_TEMPORARY_HOLD:
+                await client.set_hold(self._tid, temp)
+            elif preset_mode == PRESET_PERMANENT_HOLD:
+                await client.set_hold(self._tid, temp, permanent=True)
+            else:
+                raise ServiceValidationError(f"unknown preset {preset_mode}")
+
+        await self._run(_do())
+
+    async def async_set_temporary_hold(self, temperature: float, duration: timedelta | None = None) -> None:
+        """Hold a temperature (in HA's unit) for a duration, or until the next scheduled event."""
+        temp_c = self._to_c(temperature)
+        until = dt_util.utcnow() + duration if duration else None
+
+        async def _do() -> None:
+            await self._leave_standby()
+            await self.coordinator.client.set_hold(self._tid, temp_c, until=until)
+
+        await self._run(_do())
+
+    # ------------------------------------------------------------ schedules
+    def _unit(self) -> str:
+        return self.hass.config.units.temperature_unit
+
+    def _to_c(self, value: float) -> float:
+        return TemperatureConverter.convert(value, self._unit(), UnitOfTemperature.CELSIUS)
+
+    def _from_c(self, value: float) -> float:
+        return round(TemperatureConverter.convert(value, UnitOfTemperature.CELSIUS, self._unit()), 1)
+
+    def _schedule_meta(self, name_or_id: str | None) -> dict[str, Any]:
+        """Find a schedule by name or id; default is the one the thermostat runs."""
+        schedules = self.coordinator.data.schedules
+        if not name_or_id:
+            name_or_id = self.thermostat.schedule_data.get("scheduleId")
+            if not name_or_id:
+                raise ServiceValidationError("the thermostat has no active schedule; pass `schedule`")
+        matches = [s for s in schedules if s.get("id") == name_or_id] or [
+            s
+            for s in schedules
+            if (s.get("name") or "").lower() == name_or_id.lower()
+            and s.get("targetThermostatType") == self.thermostat.thermostat_type
+        ]
+        if len(matches) != 1:
+            names = sorted({s.get("name") for s in schedules})
+            raise ServiceValidationError(
+                f"schedule {name_or_id!r} {'is ambiguous' if matches else 'not found'}; use its id. Known: {names}"
+            )
+        return matches[0]
+
+    async def async_get_schedule(self, schedule: str | None = None) -> ServiceResponse:
+        try:
+            sched = await self.coordinator.client.get_schedule(self._schedule_meta(schedule))
+        except NuheatError as err:
+            raise HomeAssistantError(f"Nuheat: {err}") from err
+        out = sched.as_dict()
+        for periods in out["days"].values():
+            for p in periods:
+                p["temperature"] = self._from_c(p["temperature"])
+        out["unit"] = self._unit()
+        out["active"] = sched.id == self.thermostat.schedule_data.get("scheduleId")
+        return out
+
+    async def async_set_schedule(self, days: dict[str, list[dict[str, Any]]], schedule: str | None = None) -> None:
+        """Replace the periods of the given days (others unchanged). Temperatures in HA's unit."""
+        new_days: dict[int, list[Period]] = {}
+        try:
+            for key, periods in days.items():
+                idxs = _DAY_GROUPS.get(key.strip().lower()) or [parse_day(key)]
+                for idx in idxs:
+                    new_days[idx] = [
+                        Period(start=p["start"], end=p["end"], temperature=self._to_c(p["temperature"]))
+                        for p in periods
+                    ]
+            meta = self._schedule_meta(schedule)
+            sched = await self.coordinator.client.get_schedule(meta)
+            sched.replace_days(new_days)
+        except ValueError as err:
+            raise ServiceValidationError(str(err)) from err
+        except NuheatError as err:
+            raise HomeAssistantError(f"Nuheat: {err}") from err
+        await self._run(self.coordinator.client.save_schedule(sched))
+
+    async def async_create_schedule(self, name: str, copy_from: str | None = None, activate: bool = False) -> None:
+        client = self.coordinator.client
+
+        async def _do() -> None:
+            new_id = await client.create_schedule(name, self.thermostat.thermostat_type)
+            if copy_from:
+                src = await client.get_schedule(self._schedule_meta(copy_from))
+                metas = await client.list_schedules()
+                meta = next((m for m in metas if m.get("id") == new_id), {"id": new_id, "name": name})
+                copy = Schedule.from_api(meta, {})
+                copy.base_temperature = src.base_temperature
+                copy.days = {i: list(p) for i, p in src.days.items()}
+                await client.save_schedule(copy)
+            if activate:
+                await client.assign_schedule(new_id, self._tid)
+
+        await self._run(_do())
+        await self.coordinator.async_request_refresh()
