@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import timedelta
 from typing import Any
 
@@ -34,7 +35,6 @@ from .const import (
     PRESET_PERMANENT_HOLD,
     PRESET_RUN_SCHEDULE,
     PRESET_TEMPORARY_HOLD,
-    REFRESH_AFTER_WRITE,
     SAFE_MAX_C,
     SAFE_MIN_C,
 )
@@ -42,8 +42,12 @@ from .coordinator import NuheatConfigEntry
 from .entity import NuheatEntity
 from .model import Period, Schedule, ThermostatState, parse_day
 
+_LOGGER = logging.getLogger(__name__)
+
 PARALLEL_UPDATES = 1
 STANDBY_ATTEMPTS = 2
+# A little past REFRESH_AFTER_WRITE: the bad Manual state appeared ~4 s after the request.
+STANDBY_CONFIRM_DELAY = 6.0
 
 _STATE_TO_HVAC = {
     ThermostatState.SCHEDULE: HVACMode.AUTO,
@@ -202,15 +206,24 @@ class NuheatClimate(NuheatEntity, ClimateEntity):
     async def _enter_standby(self) -> None:
         """Standby, confirmed by a live read: once (2026-12-02) the thermostat answered a
         standby request by going to Manual at the old setpoint instead, and kept heating.
-        Retry once, then raise so the caller (an automation trace) sees it didn't take."""
+        Retry once, then raise so the caller (an automation trace) sees it didn't take.
+        A failed confirmation read isn't a failed standby: that's only logged.
+        The display is refreshed whatever happens (the state may have changed)."""
         client = self.coordinator.client
         mode: dict[str, Any] = {}
-        for _attempt in range(STANDBY_ATTEMPTS):
-            await client.set_standby(self._tid, True)
-            await asyncio.sleep(REFRESH_AFTER_WRITE)  # reads lag writes
-            mode = (await client.get_control(self._tid)).get("mode") or {}
-            if mode.get("isInStandby"):
-                return
+        try:
+            for _attempt in range(STANDBY_ATTEMPTS):
+                await client.set_standby(self._tid, True)
+                await asyncio.sleep(STANDBY_CONFIRM_DELAY)  # reads lag writes
+                try:
+                    mode = (await client.get_control(self._tid)).get("mode") or {}
+                except NuheatError as err:
+                    _LOGGER.warning("Standby sent but couldn't be confirmed: %s", err)
+                    return
+                if mode.get("isInStandby"):
+                    return
+        finally:
+            self.coordinator.async_refresh_after_write()
         raise NuheatApiError(
             f"standby didn't take after {STANDBY_ATTEMPTS} tries: thermostat reports "
             f"fallbackMode={mode.get('fallbackMode')!r}, isInStandby={mode.get('isInStandby')!r}"
@@ -233,7 +246,10 @@ class NuheatClimate(NuheatEntity, ClimateEntity):
         async def _do() -> None:
             await self._leave_standby()
             # Like the app: keep a permanent hold permanent, otherwise hold until the next event.
-            permanent = self.thermostat.state is ThermostatState.PERMANENT_HOLD or mode == HVACMode.HEAT
+            permanent = (
+                self.thermostat.state in (ThermostatState.PERMANENT_HOLD, ThermostatState.MANUAL)
+                or mode == HVACMode.HEAT
+            )
             await self.coordinator.client.set_hold(self._tid, temp, permanent=permanent)
 
         await self._run(_do())
