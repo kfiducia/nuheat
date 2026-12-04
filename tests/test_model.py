@@ -101,6 +101,12 @@ def test_parse_day_rejects(bad):
         ("Timer", {"holdUntilEndTime": "2026-12-02T00:49:00Z"}, ThermostatState.TEMPORARY_HOLD),
         ("Infinity", {"holdIsPermanent": True}, ThermostatState.PERMANENT_HOLD),
         ("Standby", {"isInStandby": True}, ThermostatState.STANDBY),
+        # off the schedule at a fixed temperature (live diagnostics, 2026-12-03)
+        ("Manual", {"isInStandby": False, "fallbackMode": "Manual", "manualSetpoint": 29.44}, ThermostatState.MANUAL),
+        ("OnSchedule", {"fallbackMode": "Manual"}, ThermostatState.MANUAL),
+        ("Manual", {}, ThermostatState.MANUAL),
+        ("Standby", {"isInStandby": True, "fallbackMode": "Manual"}, ThermostatState.STANDBY),
+        ("OnSchedule", {"isInStandby": False, "fallbackMode": "Auto"}, ThermostatState.SCHEDULE),
         # status lags a write by a few seconds; mode flags win
         ("OnSchedule", {"holdIsPermanent": True}, ThermostatState.PERMANENT_HOLD),
         ("SomethingNew", {}, ThermostatState.UNKNOWN),

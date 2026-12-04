@@ -36,10 +36,13 @@ Base URL `https://user-api.nam.mynuheat.com`, header `Authorization: Bearer <tok
 
 | Thermostat is… | overview `status` | `mode` (control / detail) |
 |---|---|---|
-| Following its schedule | `OnSchedule` | no hold fields |
+| Following its schedule | `OnSchedule` | no hold fields, `fallbackMode: "Auto"` |
 | On a temporary hold | `Timer` | `holdUntilSetpoint`, `holdUntilEndTime` (UTC, rounded to the minute) |
 | On a permanent hold | `Infinity` | `holdUntilSetpoint`, `holdIsPermanent: true` |
 | In standby | `Standby` | `isInStandby: true` |
+| Off the schedule at a fixed temperature, no end time | `Manual` | `fallbackMode: "Manual"`, `manualSetpoint` (°C), no hold fields |
+
+`Manual` was seen once, a few seconds after `PUT …/standby/True`: the thermostat kept heating at the old setpoint instead of going to standby. A repeat of the same request went to standby normally, so check `isInStandby` after asking for standby. Resume schedule (`ModeAction: 4`) leaves `Manual`.
 
 `scheduleData`: `scheduleId`, `scheduleName`, `nextEventStartTime`, `nextEventDayOfWeek`, `nextEventSetPoint`, `currentSetPoint`.
 
