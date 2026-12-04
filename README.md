@@ -12,7 +12,7 @@ For each thermostat on your Nuheat account:
 
 | Entity | What it does |
 |---|---|
-| `climate` | Current and target temperature. HVAC modes: **Auto** (follow the schedule), **Heat** (hold), **Off** (standby). Presets: `run_schedule`, `temporary_hold`, `permanent_hold`. |
+| `climate` | Current and target temperature. HVAC modes: **Auto** (follow the schedule), **Heat** (hold, or the thermostat's own Manual mode), **Off** (standby, confirmed by a re-read and retried once; the action fails if it still doesn't take). Presets: `run_schedule`, `temporary_hold`, `permanent_hold`. Attribute `thermostat_status` shows the thermostat's own state. |
 | `select` Active schedule | Shows and switches which schedule the thermostat runs. |
 | `sensor` Floor temperature | Floor-sensor reading. Room temperature is also available but disabled by default. |
 | `sensor` Next scheduled temperature | The next schedule change's temperature; attributes `day`, `time`, `schedule_name`. |

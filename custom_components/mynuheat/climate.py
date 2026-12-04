@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 from typing import Any
 
@@ -21,7 +22,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.util import dt as dt_util
 from homeassistant.util.unit_conversion import TemperatureConverter
 
-from .api import NuheatError
+from .api import NuheatApiError, NuheatError
 from .const import (
     ATTR_ACTIVATE,
     ATTR_COPY_FROM,
@@ -33,6 +34,7 @@ from .const import (
     PRESET_PERMANENT_HOLD,
     PRESET_RUN_SCHEDULE,
     PRESET_TEMPORARY_HOLD,
+    REFRESH_AFTER_WRITE,
     SAFE_MAX_C,
     SAFE_MIN_C,
 )
@@ -41,17 +43,21 @@ from .entity import NuheatEntity
 from .model import Period, Schedule, ThermostatState, parse_day
 
 PARALLEL_UPDATES = 1
+STANDBY_ATTEMPTS = 2
 
 _STATE_TO_HVAC = {
     ThermostatState.SCHEDULE: HVACMode.AUTO,
     ThermostatState.TEMPORARY_HOLD: HVACMode.HEAT,
     ThermostatState.PERMANENT_HOLD: HVACMode.HEAT,
+    ThermostatState.MANUAL: HVACMode.HEAT,
     ThermostatState.STANDBY: HVACMode.OFF,
 }
 _STATE_TO_PRESET = {
     ThermostatState.SCHEDULE: PRESET_RUN_SCHEDULE,
     ThermostatState.TEMPORARY_HOLD: PRESET_TEMPORARY_HOLD,
     ThermostatState.PERMANENT_HOLD: PRESET_PERMANENT_HOLD,
+    # A fixed temperature with no end: shown as a permanent hold (Auto resumes the schedule).
+    ThermostatState.MANUAL: PRESET_PERMANENT_HOLD,
 }
 # Shorthand keys accepted by set_schedule's `days`
 _DAY_GROUPS = {
@@ -163,6 +169,9 @@ class NuheatClimate(NuheatEntity, ClimateEntity):
         mode = self.thermostat.control.get("mode") or {}
         next_c = sd.get("nextEventSetPoint")
         return {
+            # The thermostat's own state (OnSchedule / Timer / Infinity / Manual / Standby, or
+            # whatever new value it reports), so an unmapped one is visible, not just "unknown".
+            "thermostat_status": self.thermostat.status,
             "schedule_name": sd.get("scheduleName"),
             "hold_until": mode.get("holdUntilEndTime"),
             "next_event_day": sd.get("nextEventDayOfWeek"),
@@ -190,6 +199,23 @@ class NuheatClimate(NuheatEntity, ClimateEntity):
             )
         return temp_c
 
+    async def _enter_standby(self) -> None:
+        """Standby, confirmed by a live read: once (2026-12-02) the thermostat answered a
+        standby request by going to Manual at the old setpoint instead, and kept heating.
+        Retry once, then raise so the caller (an automation trace) sees it didn't take."""
+        client = self.coordinator.client
+        mode: dict[str, Any] = {}
+        for _attempt in range(STANDBY_ATTEMPTS):
+            await client.set_standby(self._tid, True)
+            await asyncio.sleep(REFRESH_AFTER_WRITE)  # reads lag writes
+            mode = (await client.get_control(self._tid)).get("mode") or {}
+            if mode.get("isInStandby"):
+                return
+        raise NuheatApiError(
+            f"standby didn't take after {STANDBY_ATTEMPTS} tries: thermostat reports "
+            f"fallbackMode={mode.get('fallbackMode')!r}, isInStandby={mode.get('isInStandby')!r}"
+        )
+
     async def _leave_standby(self) -> None:
         if self.thermostat.state is ThermostatState.STANDBY:
             await self.coordinator.client.set_standby(self._tid, False)
@@ -215,7 +241,7 @@ class NuheatClimate(NuheatEntity, ClimateEntity):
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         client = self.coordinator.client
         if hvac_mode == HVACMode.OFF:
-            await self._run(client.set_standby(self._tid, True))
+            await self._run(self._enter_standby())
             return
 
         async def _do() -> None:

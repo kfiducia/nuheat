@@ -49,6 +49,10 @@ class ThermostatState(StrEnum):
     SCHEDULE = "OnSchedule"
     TEMPORARY_HOLD = "Timer"
     PERMANENT_HOLD = "Infinity"
+    # Off the schedule, holding a fixed temperature (``mode.manualSetpoint``) with no
+    # end time. Reported with ``mode.fallbackMode: "Manual"``; seen after a standby
+    # request that didn't take.
+    MANUAL = "Manual"
     STANDBY = "Standby"
     UNKNOWN = "unknown"
 
@@ -66,6 +70,8 @@ def state_from(status: str | None, mode: dict[str, Any] | None) -> ThermostatSta
         return ThermostatState.PERMANENT_HOLD
     if mode.get("holdUntilEndTime"):
         return ThermostatState.TEMPORARY_HOLD
+    if mode.get("fallbackMode") == "Manual":
+        return ThermostatState.MANUAL
     try:
         return ThermostatState(status) if status else ThermostatState.SCHEDULE
     except ValueError:
