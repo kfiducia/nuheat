@@ -122,7 +122,7 @@ async def async_setup_entry(
 
 class NuheatClimate(NuheatEntity, ClimateEntity):
     _attr_name = None
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_modes = [HVACMode.AUTO, HVACMode.HEAT, HVACMode.OFF]
     _attr_preset_modes = PRESET_MODES
     _attr_translation_key = "thermostat"
@@ -138,11 +138,11 @@ class NuheatClimate(NuheatEntity, ClimateEntity):
 
     # ------------------------------------------------------------ state
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         return self.thermostat.control.get("currentTemperature")
 
     @property
-    def target_temperature(self) -> float | None:
+    def native_target_temperature(self) -> float | None:
         return self.thermostat.control.get("setpoint")
 
     @property
@@ -265,7 +265,7 @@ class NuheatClimate(NuheatEntity, ClimateEntity):
             if hvac_mode == HVACMode.AUTO:
                 await client.resume_schedule(self._tid)
             else:
-                await client.set_hold(self._tid, self.target_temperature or self.min_temp, permanent=True)
+                await client.set_hold(self._tid, self.native_target_temperature or self.min_temp, permanent=True)
 
         await self._run(_do())
 
@@ -277,7 +277,7 @@ class NuheatClimate(NuheatEntity, ClimateEntity):
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         client = self.coordinator.client
-        temp = self.target_temperature or self.min_temp
+        temp = self.native_target_temperature or self.min_temp
 
         async def _do() -> None:
             await self._leave_standby()
